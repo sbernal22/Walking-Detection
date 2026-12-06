@@ -1,5 +1,6 @@
 package com.example.detectorcelular.service
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -23,6 +24,7 @@ import com.example.detectorcelular.sensors.OrientationEstimator
 import com.example.detectorcelular.sensors.OrientationStatus
 import com.example.detectorcelular.sensors.StepSensorMonitor
 import com.example.detectorcelular.sensors.StepTracker
+import com.example.detectorcelular.stats.StatsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,11 +38,13 @@ class DetectionService : LifecycleService() {
     private var stepMonitor: StepSensorMonitor? = null
     private var stepJob: Job? = null
     private var cascadeJob: Job? = null
+    private var notificationJob: Job? = null
     private val orientation = OrientationEstimator()
     private var orientationStatus = OrientationStatus()
     private var faceChecker: FaceChecker? = null
     private var cameraBusy = false
     private var lastCameraUseMs = 0L
+    private var lastWalkingSampleMs = 0L
     private var lastAlertMs = 0L
     private var lastFaceChecked = false
     private var lastFaceOk = false
@@ -113,6 +117,15 @@ class DetectionService : LifecycleService() {
             val now = SystemClock.elapsedRealtime()
             val screenOn = getSystemService(PowerManager::class.java)?.isInteractive == true
             val movement = stepMonitor?.status(now)?.recentMovement == true
+            val walkingDeltaMs = if (lastWalkingSampleMs == 0L) {
+                0L
+            } else {
+                (now - lastWalkingSampleMs).coerceAtLeast(0L)
+            }
+            lastWalkingSampleMs = now
+            if (screenOn && movement) {
+                StatsStore.addWalkingMs(this, walkingDeltaMs)
+            }
             val orient = orientationStatus
             val waitingCamera = lastCameraUseMs != 0L &&
                 now - lastCameraUseMs < DetectionConfig.postCameraWaitMs
@@ -156,10 +169,17 @@ class DetectionService : LifecycleService() {
             lastFaceOk = looking
             lastFaceDetail = if (looking) "rostro mirando la pantalla" else "sin rostro válido"
             if (looking && now - lastAlertMs >= DetectionConfig.alertCooldownMs) {
-                AppNotifications.showAlert(this)
+                val shown = AppNotifications.showAlert(this)
                 lastAlertMs = SystemClock.elapsedRealtime()
-                lastAlertAtText = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                lastFaceDetail = "aviso enviado"
+                if (shown) {
+                    val alertEpochMs = System.currentTimeMillis()
+                    StatsStore.recordAlert(this, alertEpochMs)
+                    lastAlertAtText = SimpleDateFormat(
+                        "HH:mm:ss",
+                        Locale.getDefault(),
+                    ).format(Date(alertEpochMs))
+                    lastFaceDetail = "aviso enviado"
+                }
             }
         } catch (error: Exception) {
             val reason = error.message ?: error::class.java.simpleName
@@ -181,6 +201,7 @@ class DetectionService : LifecycleService() {
         faceChecker = null
         cameraBusy = false
         lastCameraUseMs = 0L
+        lastWalkingSampleMs = 0L
         lastAlertMs = 0L
         lastFaceChecked = false
         lastFaceOk = false
@@ -202,6 +223,24 @@ class DetectionService : LifecycleService() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
         )
         DetectionStateRepository.setServiceRunning(true)
+        startNotificationWatchdog()
+    }
+
+    private fun startNotificationWatchdog() {
+        if (notificationJob?.isActive == true) return
+        notificationJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                if (!isForegroundNotificationVisible()) {
+                    showForegroundNotification()
+                }
+            }
+        }
+    }
+
+    private fun isForegroundNotificationVisible(): Boolean {
+        val manager = getSystemService(NotificationManager::class.java) ?: return true
+        return manager.activeNotifications.any { it.id == AppNotifications.FOREGROUND_ID }
     }
 
     private fun startCameraTest() {
@@ -245,6 +284,8 @@ class DetectionService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        notificationJob?.cancel()
+        notificationJob = null
         stopStepMonitoring()
         DetectionStateRepository.setServiceRunning(false)
         super.onDestroy()

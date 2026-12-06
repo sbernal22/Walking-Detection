@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import com.example.detectorcelular.ui.DetectionScreen
+import com.example.detectorcelular.ui.DetectorCelularApp
 import com.example.detectorcelular.ui.theme.DetectorCelularTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             DetectorCelularTheme {
-                DetectionScreen(modifier = Modifier.fillMaxSize())
+                DetectorCelularApp(modifier = Modifier.fillMaxSize())
             }
         }
     }
