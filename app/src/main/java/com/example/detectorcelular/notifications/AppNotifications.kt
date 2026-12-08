@@ -62,8 +62,8 @@ object AppNotifications {
             is CameraTestStatus.Error -> "Error de cámara: ${status.message}"
         }
         return NotificationCompat.Builder(context, RUNNING_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Detector de uso del celular")
+            .setSmallIcon(R.drawable.ic_walk)
+            .setContentTitle("Walking Detection")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -92,7 +92,7 @@ object AppNotifications {
                 PackageManager.PERMISSION_GRANTED
         ) return false
         val builder = NotificationCompat.Builder(context, ALERT_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_walk)
             .setContentTitle("Estás mirando el celular caminando")
             .setContentText("Guarda el teléfono y presta atención a tu entorno.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
