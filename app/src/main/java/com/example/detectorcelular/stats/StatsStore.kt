@@ -21,10 +21,17 @@ object StatsStore {
     private const val KEY_ALERT_COUNT = "alert_count"
     private const val KEY_LAST_ALERT = "last_alert_epoch_ms"
     private const val KEY_WALKING_MS = "walking_ms"
+    private const val KEY_HISTORY = "history"
+    private const val HISTORY_LIMIT = 14
+    private const val ITEM_SEPARATOR = ";"
+    private const val FIELD_SEPARATOR = ","
     private const val MAX_WALKING_DELTA_MS = 1_500L
 
     private val _state = MutableStateFlow(DailyStats(date = todayKey()))
     val state: StateFlow<DailyStats> = _state.asStateFlow()
+
+    private val _history = MutableStateFlow<List<DailyStats>>(emptyList())
+    val history: StateFlow<List<DailyStats>> = _history.asStateFlow()
 
     @Synchronized
     fun initialize(context: Context) {
@@ -38,6 +45,7 @@ object StatsStore {
         val current = if (stored.date == today) stored else DailyStats(date = today)
         if (current != stored) persist(context, current)
         _state.value = current
+        _history.value = mergeHistory(readHistory(context), current)
     }
 
     @Synchronized
@@ -86,17 +94,52 @@ object StatsStore {
     }
 
     private fun persist(context: Context, stats: DailyStats) {
+        val history = mergeHistory(readHistory(context), stats)
         preferences(context).edit()
             .putString(KEY_DATE, stats.date)
             .putInt(KEY_ALERT_COUNT, stats.alertCount)
             .putLong(KEY_LAST_ALERT, stats.lastAlertEpochMs ?: 0L)
             .putLong(KEY_WALKING_MS, stats.walkingMs)
+            .putString(KEY_HISTORY, encodeHistory(history))
             .apply()
+        _history.value = history
     }
+
+    private fun mergeHistory(current: List<DailyStats>, stats: DailyStats): List<DailyStats> {
+        if (stats.date.isBlank()) return current
+        return (current.filterNot { it.date == stats.date } + stats)
+            .sortedBy { it.date }
+            .takeLast(HISTORY_LIMIT)
+    }
+
+    private fun readHistory(context: Context): List<DailyStats> {
+        val raw = preferences(context).getString(KEY_HISTORY, "") ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(ITEM_SEPARATOR).mapNotNull { item ->
+            val parts = item.split(FIELD_SEPARATOR)
+            if (parts.size != 4 || parts[0].isBlank()) return@mapNotNull null
+            DailyStats(
+                date = parts[0],
+                alertCount = parts[1].toIntOrNull() ?: 0,
+                lastAlertEpochMs = parts[2].toLongOrNull()?.takeIf { it > 0L },
+                walkingMs = parts[3].toLongOrNull() ?: 0L,
+            )
+        }
+    }
+
+    private fun encodeHistory(history: List<DailyStats>): String =
+        history.joinToString(ITEM_SEPARATOR) { stats ->
+            listOf(
+                stats.date,
+                stats.alertCount.toString(),
+                (stats.lastAlertEpochMs ?: 0L).toString(),
+                stats.walkingMs.toString(),
+            ).joinToString(FIELD_SEPARATOR)
+        }
 
     private fun preferences(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     private fun todayKey(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 }
